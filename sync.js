@@ -74,13 +74,16 @@
     return gisLoadPromise;
   }
 
-  async function requestAccessToken({ prompt = 'consent' } = {}) {
+  function requestAccessToken({ prompt = 'consent' } = {}) {
     const clientId = getClientId();
     if (!clientId) {
-      throw new Error('尚未設定 Google OAuth Client ID');
+      return Promise.reject(new Error('尚未設定 Google OAuth Client ID'));
     }
 
-    await loadGisScript();
+    if (!(window.google && window.google.accounts && window.google.accounts.oauth2)) {
+      loadGisScript().catch(() => {});
+      return Promise.reject(new Error('Google 登入元件載入中，請再點一次「雲端同步」'));
+    }
 
     return new Promise((resolve, reject) => {
       try {
@@ -98,7 +101,12 @@
             resolve(accessToken);
           },
           error_callback: (err) => {
-            reject(new Error(err?.message || 'Google 登入視窗已關閉或被封鎖'));
+            const msg = String(err?.message || err?.type || '');
+            if (err?.type === 'popup_failed_to_open' || msg.toLowerCase().includes('popup')) {
+              reject(new Error('無法開啟 Google 登入視窗，請允許瀏覽器彈出式視窗（若在 LINE / FB 內建瀏覽器，請改用 Safari 或 Chrome 開啟）'));
+            } else {
+              reject(new Error(msg || 'Google 登入視窗已關閉或被封鎖'));
+            }
           },
         });
         tokenClient.requestAccessToken({ prompt });
