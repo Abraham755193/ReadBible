@@ -7,8 +7,11 @@
   const SCHEDULE_BY_ID = new Map(SCHEDULE.map(item => [item.id, item]));
 
   // State
-  let state = loadState();
   const todayInfo = getTodayInfo();
+  const currentYear = String(todayInfo.year);
+  let state = loadState();
+  let activeYear = currentYear;
+  ensureYearData(activeYear);
   let focusedDayId = todayInfo.id;
   let activeMonth = SCHEDULE_BY_ID.get(focusedDayId)?.month || 1;
   let activeFilter = 'all';
@@ -17,6 +20,7 @@
 
   // DOM Elements
   const els = {
+    yearSelect: document.getElementById('year-select'),
     tabDaily: document.getElementById('tab-daily'),
     tabBooks: document.getElementById('tab-books'),
     viewDaily: document.getElementById('view-daily'),
@@ -83,27 +87,59 @@
     btnCatchup: document.getElementById('btn-catchup'),
     btnExport: document.getElementById('btn-export'),
     inputImport: document.getElementById('input-import'),
+    resetTitle: document.getElementById('reset-title'),
+    resetDesc: document.getElementById('reset-desc'),
     btnReset: document.getElementById('btn-reset'),
     toast: document.getElementById('toast'),
   };
+
+  function createEmptyYearData() {
+    if (window.DriveSync && window.DriveSync.createEmptyYearData) {
+      return window.DriveSync.createEmptyYearData();
+    }
+    return { progress: {}, notes: {}, progressMeta: {}, notesMeta: {} };
+  }
+
+  function ensureYearData(year) {
+    const yr = String(year);
+    if (!state.years[yr]) {
+      state.years[yr] = createEmptyYearData();
+    }
+    return state.years[yr];
+  }
+
+  function getActiveYearData() {
+    return ensureYearData(activeYear);
+  }
 
   function loadState() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
+        let years = {};
+        if (window.DriveSync && window.DriveSync.normalizeYears) {
+          years = window.DriveSync.normalizeYears(parsed, currentYear);
+        } else if (parsed.years && typeof parsed.years === 'object') {
+          years = parsed.years;
+        } else {
+          years[currentYear] = {
+            progress: parsed.progress || {},
+            notes: parsed.notes || {},
+            progressMeta: parsed.progressMeta || {},
+            notesMeta: parsed.notesMeta || {},
+          };
+        }
         return {
-          progress: parsed.progress || {},
-          notes: parsed.notes || {},
-          progressMeta: parsed.progressMeta || {},
-          notesMeta: parsed.notesMeta || {},
+          schemaVersion: 2,
           theme: parsed.theme || 'light',
+          years,
         };
       }
     } catch (e) {
       console.warn('Failed to load state:', e);
     }
-    return { progress: {}, notes: {}, progressMeta: {}, notesMeta: {}, theme: 'light' };
+    return { schemaVersion: 2, theme: 'light', years: {} };
   }
 
   function saveState({ sync = false } = {}) {
@@ -125,35 +161,38 @@
     const id = isLeapDay ? '02-28' : `${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
     const yyyy = now.getFullYear();
     const isoDate = `${yyyy}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-    return { id, month: m, day: d, isLeapDay, isoDate };
+    return { year: yyyy, id, month: m, day: d, isLeapDay, isoDate };
   }
 
   function getDayStatus(dayId) {
-    const entry = state.progress[dayId];
+    const yd = getActiveYearData();
+    const entry = yd.progress[dayId];
     const ot = Boolean(entry && entry.ot);
     const nt = Boolean(entry && entry.nt);
     return { ot, nt, done: ot && nt, partial: (ot || nt) && !(ot && nt) };
   }
 
   function setDayPart(dayId, part, value) {
-    const current = state.progress[dayId] || { ot: false, nt: false };
+    const yd = getActiveYearData();
+    const current = yd.progress[dayId] || { ot: false, nt: false };
     const updated = { ...current, [part]: value };
     if (!updated.ot && !updated.nt) {
-      delete state.progress[dayId];
+      delete yd.progress[dayId];
     } else {
-      state.progress[dayId] = updated;
+      yd.progress[dayId] = updated;
     }
-    state.progressMeta[dayId] = Date.now();
+    yd.progressMeta[dayId] = Date.now();
     saveState({ sync: true });
   }
 
   function setDayComplete(dayId, value) {
+    const yd = getActiveYearData();
     if (value) {
-      state.progress[dayId] = { ot: true, nt: true };
+      yd.progress[dayId] = { ot: true, nt: true };
     } else {
-      delete state.progress[dayId];
+      delete yd.progress[dayId];
     }
-    state.progressMeta[dayId] = Date.now();
+    yd.progressMeta[dayId] = Date.now();
     saveState({ sync: true });
   }
 
@@ -182,6 +221,31 @@
     }, 2400);
   }
 
+  function getAvailableYears() {
+    const yearSet = new Set([currentYear, activeYear, ...Object.keys(state.years)]);
+    return Array.from(yearSet).filter(y => /^\d{4}$/.test(y)).sort((a, b) => Number(b) - Number(a));
+  }
+
+  function renderYearPicker() {
+    if (!els.yearSelect) return;
+    const years = getAvailableYears();
+    const frag = document.createDocumentFragment();
+    for (const yr of years) {
+      const opt = document.createElement('option');
+      opt.value = yr;
+      opt.textContent = yr === currentYear ? `${yr} 年` : `${yr} 年（封存）`;
+      if (yr === activeYear) opt.selected = true;
+      frag.appendChild(opt);
+    }
+    els.yearSelect.replaceChildren(frag);
+
+    if (els.resetTitle && els.resetDesc && els.btnReset) {
+      els.resetTitle.textContent = `重設 ${activeYear} 年紀錄`;
+      els.resetDesc.textContent = `僅清除 ${activeYear} 年的讀經進度與靈修筆記，其他年份的封存紀錄不受影響。`;
+      els.btnReset.textContent = `清除 ${activeYear} 年進度`;
+    }
+  }
+
   function calculateStats() {
     let completedDays = 0;
     let otDone = 0;
@@ -194,13 +258,24 @@
       if (st.nt) ntDone++;
     }
 
-    // Calculate streak ending at today (or yesterday if today not yet done)
-    const todayIndex = SCHEDULE.findIndex(d => d.id === todayInfo.id);
+    // Calculate streak: for current year, end at today (or yesterday); for archived years, end at last completed day
     let streak = 0;
-    if (todayIndex !== -1) {
-      let idx = todayIndex;
-      if (!getDayStatus(SCHEDULE[idx].id).done && idx > 0 && getDayStatus(SCHEDULE[idx - 1].id).done) {
-        idx -= 1;
+    if (activeYear === currentYear) {
+      const todayIndex = SCHEDULE.findIndex(d => d.id === todayInfo.id);
+      if (todayIndex !== -1) {
+        let idx = todayIndex;
+        if (!getDayStatus(SCHEDULE[idx].id).done && idx > 0 && getDayStatus(SCHEDULE[idx - 1].id).done) {
+          idx -= 1;
+        }
+        while (idx >= 0 && getDayStatus(SCHEDULE[idx].id).done) {
+          streak++;
+          idx--;
+        }
+      }
+    } else {
+      let idx = SCHEDULE.length - 1;
+      while (idx >= 0 && !getDayStatus(SCHEDULE[idx].id).done) {
+        idx--;
       }
       while (idx >= 0 && getDayStatus(SCHEDULE[idx].id).done) {
         streak++;
@@ -217,10 +292,14 @@
     const item = SCHEDULE_BY_ID.get(focusedDayId);
     if (!item) return;
 
+    const yd = getActiveYearData();
     const st = getDayStatus(item.id);
-    const isToday = item.id === todayInfo.id;
+    const isCurrentYear = activeYear === currentYear;
+    const isToday = isCurrentYear && item.id === todayInfo.id;
 
-    els.focusDateHeading.textContent = `${item.month}月${item.day}日`;
+    els.focusDateHeading.textContent = isCurrentYear
+      ? `${item.month}月${item.day}日`
+      : `${activeYear}年 ${item.month}月${item.day}日`;
     els.focusDayCount.textContent = `第 ${item.dayOfYear} / 365 天`;
 
     if (todayInfo.isLeapDay && isToday) {
@@ -230,10 +309,10 @@
     }
 
     if (st.done) {
-      els.focusBadge.textContent = isToday ? '今日已完成' : '已完成';
+      els.focusBadge.textContent = isToday ? '今日已完成' : (isCurrentYear ? '已完成' : '歷史封存 · 已完成');
       els.focusBadge.classList.add('is-done');
     } else {
-      els.focusBadge.textContent = isToday ? '今日進度' : '選定日期';
+      els.focusBadge.textContent = isToday ? '今日進度' : (isCurrentYear ? '選定日期' : '歷史封存');
       els.focusBadge.classList.remove('is-done');
     }
 
@@ -247,7 +326,7 @@
     els.focusNtBox.classList.toggle('completed', st.nt);
     els.focusNtLink.href = buildBibleUrl(item.ntOsis, item.ntStartChap);
 
-    els.focusNoteInput.value = state.notes[item.id] || '';
+    els.focusNoteInput.value = yd.notes[item.id] || '';
 
     els.btnCompleteDay.classList.toggle('is-done', st.done);
     els.btnCompleteText.textContent = st.done ? '已完成本日讀經' : (isToday ? '標記今日完成' : '標記本日完成');
@@ -284,7 +363,7 @@
         btn.className = 'hm-cell';
         if (st.done) btn.classList.add('done');
         else if (st.partial) btn.classList.add('partial');
-        if (day.id === todayInfo.id) btn.classList.add('is-today');
+        if (activeYear === currentYear && day.id === todayInfo.id) btn.classList.add('is-today');
 
         btn.title = `${day.month}月${day.day}日｜${day.ot}；${day.nt}`;
         btn.setAttribute('aria-label', btn.title);
@@ -334,6 +413,8 @@
   }
 
   function renderScheduleList() {
+    const yd = getActiveYearData();
+    const isCurrentYear = activeYear === currentYear;
     const q = searchQuery.trim();
     let items = q
       ? SCHEDULE.filter(d => d.ot.includes(q) || d.nt.includes(q) || `${d.month}月${d.day}日`.includes(q))
@@ -344,14 +425,16 @@
     } else if (activeFilter === 'done') {
       items = items.filter(d => getDayStatus(d.id).done);
     } else if (activeFilter === 'notes') {
-      items = items.filter(d => Boolean(state.notes[d.id] && state.notes[d.id].trim()));
+      items = items.filter(d => Boolean(yd.notes[d.id] && yd.notes[d.id].trim()));
     }
 
     if (q) {
       els.listHeading.textContent = `搜尋「${q}」結果（共 ${items.length} 天）`;
       els.btnMarkMonth.classList.add('hidden');
     } else {
-      els.listHeading.textContent = `${activeMonth} 月讀經表`;
+      els.listHeading.textContent = isCurrentYear
+        ? `${activeMonth} 月讀經表`
+        : `${activeYear} 年 ${activeMonth} 月讀經表`;
       els.btnMarkMonth.classList.remove('hidden');
       const monthDays = SCHEDULE.filter(d => d.month === activeMonth);
       const allDone = monthDays.every(d => getDayStatus(d.id).done);
@@ -366,8 +449,8 @@
     const frag = document.createDocumentFragment();
     for (const item of items) {
       const st = getDayStatus(item.id);
-      const hasNote = Boolean(state.notes[item.id] && state.notes[item.id].trim());
-      const isToday = item.id === todayInfo.id;
+      const hasNote = Boolean(yd.notes[item.id] && yd.notes[item.id].trim());
+      const isToday = isCurrentYear && item.id === todayInfo.id;
 
       const row = document.createElement('div');
       row.className = 'day-row';
@@ -522,6 +605,7 @@
   }
 
   function renderAll() {
+    renderYearPicker();
     renderFocusedDay();
     renderStatsAndHeatmap();
     renderMonthTabs();
@@ -530,6 +614,15 @@
   }
 
   // Event Listeners
+  if (els.yearSelect) {
+    els.yearSelect.addEventListener('change', () => {
+      activeYear = els.yearSelect.value;
+      ensureYearData(activeYear);
+      renderAll();
+      showToast(activeYear === currentYear ? `已切回 ${activeYear} 年進度` : `正在檢視 ${activeYear} 年封存紀錄`);
+    });
+  }
+
   els.tabDaily.addEventListener('click', () => switchView('daily'));
   els.tabBooks.addEventListener('click', () => switchView('books'));
 
@@ -554,6 +647,8 @@
   });
 
   els.btnJumpToday.addEventListener('click', () => {
+    activeYear = currentYear;
+    ensureYearData(activeYear);
     focusedDayId = todayInfo.id;
     activeMonth = SCHEDULE_BY_ID.get(focusedDayId)?.month || 1;
     searchQuery = '';
@@ -580,13 +675,14 @@
 
   let noteSaveTimer = null;
   els.focusNoteInput.addEventListener('input', () => {
+    const yd = getActiveYearData();
     const val = els.focusNoteInput.value;
     if (val.trim()) {
-      state.notes[focusedDayId] = val;
+      yd.notes[focusedDayId] = val;
     } else {
-      delete state.notes[focusedDayId];
+      delete yd.notes[focusedDayId];
     }
-    state.notesMeta[focusedDayId] = Date.now();
+    yd.notesMeta[focusedDayId] = Date.now();
     saveState({ sync: true });
     clearTimeout(noteSaveTimer);
     noteSaveTimer = setTimeout(() => {
@@ -709,22 +805,19 @@
       }
 
       const cloudState = await window.DriveSync.downloadCloudState();
-      const merged = window.DriveSync.mergeStates(state, cloudState);
+      const merged = window.DriveSync.mergeStates(state, cloudState, currentYear);
 
-      state.progress = merged.progress;
-      state.notes = merged.notes;
-      state.progressMeta = merged.progressMeta;
-      state.notesMeta = merged.notesMeta;
+      state.schemaVersion = 2;
+      state.years = merged.years;
+      ensureYearData(activeYear);
       saveState({ sync: false });
       renderAll();
 
       await window.DriveSync.uploadCloudState({
         app: 'ReadBible-ODB',
+        schemaVersion: 2,
         updatedAt: new Date().toISOString(),
-        progress: state.progress,
-        notes: state.notes,
-        progressMeta: state.progressMeta,
-        notesMeta: state.notesMeta,
+        years: state.years,
       });
 
       window.DriveSync.saveSyncMeta({
@@ -812,26 +905,25 @@
     const targetIdx = SCHEDULE.findIndex(d => d.id === targetId);
     if (targetIdx === -1) return;
 
+    const yd = getActiveYearData();
     const now = Date.now();
     for (let i = 0; i <= targetIdx; i++) {
       const id = SCHEDULE[i].id;
-      state.progress[id] = { ot: true, nt: true };
-      state.progressMeta[id] = now;
+      yd.progress[id] = { ot: true, nt: true };
+      yd.progressMeta[id] = now;
     }
     saveState({ sync: true });
     renderAll();
     els.settingsModal.close();
-    showToast(`已將 ${mm}月${dd}日 前的進度標記為完成`);
+    showToast(`已將 ${activeYear} 年 ${mm}月${dd}日 前的進度標記為完成`);
   });
 
   els.btnExport.addEventListener('click', () => {
     const payload = {
       app: 'ReadBible-ODB',
+      schemaVersion: 2,
       exportedAt: new Date().toISOString(),
-      progress: state.progress,
-      notes: state.notes,
-      progressMeta: state.progressMeta,
-      notesMeta: state.notesMeta,
+      years: state.years,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -840,7 +932,7 @@
     a.download = `readbible-backup-${todayInfo.isoDate}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    showToast('已匯出進度備份檔案');
+    showToast('已匯出歷年進度備份檔案');
   });
 
   els.inputImport.addEventListener('change', (e) => {
@@ -850,12 +942,33 @@
     reader.onload = () => {
       try {
         const parsed = JSON.parse(reader.result);
-        if (parsed && typeof parsed.progress === 'object') {
+        const isV2 = parsed && parsed.years && typeof parsed.years === 'object';
+        const isV1 = parsed && typeof parsed.progress === 'object';
+        if (isV2 || isV1) {
           const now = Date.now();
-          state.progress = parsed.progress || {};
-          state.notes = parsed.notes || {};
-          state.progressMeta = parsed.progressMeta || Object.fromEntries(Object.keys(state.progress).map(k => [k, now]));
-          state.notesMeta = parsed.notesMeta || Object.fromEntries(Object.keys(state.notes).map(k => [k, now]));
+          if (window.DriveSync && window.DriveSync.normalizeYears) {
+            const importedYears = window.DriveSync.normalizeYears(parsed, activeYear);
+            for (const [yr, yd] of Object.entries(importedYears)) {
+              // Ensure imported entries have timestamps so cloud sync honors the import
+              for (const k of Object.keys(yd.progress)) {
+                if (!yd.progressMeta[k]) yd.progressMeta[k] = now;
+              }
+              for (const k of Object.keys(yd.notes)) {
+                if (!yd.notesMeta[k]) yd.notesMeta[k] = now;
+              }
+              state.years[yr] = yd;
+            }
+          } else if (isV2) {
+            state.years = { ...state.years, ...parsed.years };
+          } else {
+            state.years[activeYear] = {
+              progress: parsed.progress || {},
+              notes: parsed.notes || {},
+              progressMeta: parsed.progressMeta || Object.fromEntries(Object.keys(parsed.progress || {}).map(k => [k, now])),
+              notesMeta: parsed.notesMeta || Object.fromEntries(Object.keys(parsed.notes || {}).map(k => [k, now])),
+            };
+          }
+          ensureYearData(activeYear);
           saveState({ sync: true });
           renderAll();
           els.settingsModal.close();
@@ -872,20 +985,21 @@
   });
 
   els.btnReset.addEventListener('click', () => {
-    if (window.confirm('確定要清除所有已勾選的讀經進度與靈修筆記嗎？此動作無法復原。')) {
+    if (window.confirm(`確定要清除 ${activeYear} 年已勾選的讀經進度與靈修筆記嗎？其他年份的封存紀錄將完整保留。`)) {
+      const yd = getActiveYearData();
       const now = Date.now();
-      for (const id of Object.keys(state.progress)) {
-        state.progressMeta[id] = now;
+      for (const id of Object.keys(yd.progress)) {
+        yd.progressMeta[id] = now;
       }
-      for (const id of Object.keys(state.notes)) {
-        state.notesMeta[id] = now;
+      for (const id of Object.keys(yd.notes)) {
+        yd.notesMeta[id] = now;
       }
-      state.progress = {};
-      state.notes = {};
+      yd.progress = {};
+      yd.notes = {};
       saveState({ sync: true });
       renderAll();
       els.settingsModal.close();
-      showToast('已清除全部進度紀錄');
+      showToast(`已清除 ${activeYear} 年進度紀錄`);
     }
   });
 

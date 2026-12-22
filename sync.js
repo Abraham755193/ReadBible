@@ -265,37 +265,81 @@
     return cachedFileId;
   }
 
+  function createEmptyYearData() {
+    return {
+      progress: {},
+      notes: {},
+      progressMeta: {},
+      notesMeta: {},
+    };
+  }
+
+  function hasAnyYearData(yd) {
+    if (!yd || typeof yd !== 'object') return false;
+    return (
+      Object.keys(yd.progress || {}).length > 0 ||
+      Object.keys(yd.notes || {}).length > 0 ||
+      Object.keys(yd.progressMeta || {}).length > 0 ||
+      Object.keys(yd.notesMeta || {}).length > 0
+    );
+  }
+
+  function normalizeYearData(raw) {
+    if (!raw || typeof raw !== 'object') return createEmptyYearData();
+    return {
+      progress: { ...(raw.progress || {}) },
+      notes: { ...(raw.notes || {}) },
+      progressMeta: { ...(raw.progressMeta || {}) },
+      notesMeta: { ...(raw.notesMeta || {}) },
+    };
+  }
+
   /**
-   * Merge local and cloud state per day using timestamps so edits on different days
-   * across mobile & desktop never overwrite each other.
+   * Convert either legacy v1 (flat progress/notes) or v2 (years: { "2026": ... })
+   * into normalized { years: { ... } } map.
    */
-  function mergeStates(localState, cloudState) {
-    if (!cloudState || typeof cloudState !== 'object') {
-      return {
-        progress: { ...(localState.progress || {}) },
-        notes: { ...(localState.notes || {}) },
-        progressMeta: { ...(localState.progressMeta || {}) },
-        notesMeta: { ...(localState.notesMeta || {}) },
-      };
+  function normalizeYears(rawState, defaultYear) {
+    const fallbackYear = String(defaultYear || new Date().getFullYear());
+    const years = {};
+    if (!rawState || typeof rawState !== 'object') return years;
+
+    if (rawState.years && typeof rawState.years === 'object') {
+      for (const [yr, data] of Object.entries(rawState.years)) {
+        if (/^\d{4}$/.test(yr)) {
+          years[yr] = normalizeYearData(data);
+        }
+      }
+      return years;
     }
+
+    // Legacy v1 flat format
+    const legacyData = normalizeYearData(rawState);
+    if (hasAnyYearData(legacyData)) {
+      years[fallbackYear] = legacyData;
+    }
+    return years;
+  }
+
+  function mergeYearData(localYear, cloudYear) {
+    const lData = normalizeYearData(localYear);
+    const cData = normalizeYearData(cloudYear);
 
     const mergedProgress = {};
     const mergedProgressMeta = {};
     const allProgressDays = new Set([
-      ...Object.keys(localState.progress || {}),
-      ...Object.keys(cloudState.progress || {}),
-      ...Object.keys(localState.progressMeta || {}),
-      ...Object.keys(cloudState.progressMeta || {}),
+      ...Object.keys(lData.progress),
+      ...Object.keys(cData.progress),
+      ...Object.keys(lData.progressMeta),
+      ...Object.keys(cData.progressMeta),
     ]);
 
     for (const dayId of allProgressDays) {
-      const lVal = (localState.progress || {})[dayId];
-      const cVal = (cloudState.progress || {})[dayId];
-      const lTs = Number((localState.progressMeta || {})[dayId] || 0);
-      const cTs = Number((cloudState.progressMeta || {})[dayId] || 0);
+      const lVal = lData.progress[dayId];
+      const cVal = cData.progress[dayId];
+      const lTs = Number(lData.progressMeta[dayId] || 0);
+      const cTs = Number(cData.progressMeta[dayId] || 0);
 
       if (lTs === 0 && cTs === 0) {
-        // Legacy data without per-day timestamps: union OT/NT
         if (lVal || cVal) {
           const ot = Boolean((lVal && lVal.ot) || (cVal && cVal.ot));
           const nt = Boolean((lVal && lVal.nt) || (cVal && cVal.nt));
@@ -313,17 +357,17 @@
     const mergedNotes = {};
     const mergedNotesMeta = {};
     const allNoteDays = new Set([
-      ...Object.keys(localState.notes || {}),
-      ...Object.keys(cloudState.notes || {}),
-      ...Object.keys(localState.notesMeta || {}),
-      ...Object.keys(cloudState.notesMeta || {}),
+      ...Object.keys(lData.notes),
+      ...Object.keys(cData.notes),
+      ...Object.keys(lData.notesMeta),
+      ...Object.keys(cData.notesMeta),
     ]);
 
     for (const dayId of allNoteDays) {
-      const lNote = (localState.notes || {})[dayId];
-      const cNote = (cloudState.notes || {})[dayId];
-      const lTs = Number((localState.notesMeta || {})[dayId] || 0);
-      const cTs = Number((cloudState.notesMeta || {})[dayId] || 0);
+      const lNote = lData.notes[dayId];
+      const cNote = cData.notes[dayId];
+      const lTs = Number(lData.notesMeta[dayId] || 0);
+      const cTs = Number(cData.notesMeta[dayId] || 0);
 
       if (lTs === 0 && cTs === 0) {
         const chosen = lNote || cNote;
@@ -343,6 +387,25 @@
       progressMeta: mergedProgressMeta,
       notesMeta: mergedNotesMeta,
     };
+  }
+
+  /**
+   * Merge local and cloud multi-year archives per year and per day using timestamps
+   * so edits on different years/days across mobile & desktop never overwrite each other.
+   */
+  function mergeStates(localState, cloudState, defaultYear) {
+    const localYears = normalizeYears(localState, defaultYear);
+    const cloudYears = normalizeYears(cloudState, defaultYear);
+    const allYearKeys = new Set([
+      ...Object.keys(localYears),
+      ...Object.keys(cloudYears),
+    ]);
+
+    const mergedYears = {};
+    for (const yr of allYearKeys) {
+      mergedYears[yr] = mergeYearData(localYears[yr], cloudYears[yr]);
+    }
+    return { schemaVersion: 2, years: mergedYears };
   }
 
   function disconnect() {
@@ -372,6 +435,8 @@
     isTokenValid,
     downloadCloudState,
     uploadCloudState,
+    createEmptyYearData,
+    normalizeYears,
     mergeStates,
     disconnect,
   };

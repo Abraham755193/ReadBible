@@ -29,6 +29,9 @@
       </div>
 
       <nav class="header-actions" aria-label="主導覽">
+        <div class="year-picker-wrap">
+          <select id="year-select" class="year-select" aria-label="選擇讀經年份" title="切換年份／翻看歷年紀錄"></select>
+        </div>
         <div class="view-tabs" role="tablist">
           <button id="tab-daily" class="view-tab active" role="tab" aria-selected="true" data-view="daily">每日進度</button>
           <button id="tab-books" class="view-tab" role="tab" aria-selected="false" data-view="books">書卷總覽</button>
@@ -280,9 +283,9 @@
         </div>
 
         <div class="modal-group danger-zone">
-          <h3 class="modal-group-title">重設所有紀錄</h3>
-          <p class="modal-group-desc">清除所有已勾選的讀經進度與個人筆記，此動作無法復原。</p>
-          <button id="btn-reset" class="btn-danger" type="button">清除全部進度</button>
+          <h3 id="reset-title" class="modal-group-title">重設本年度紀錄</h3>
+          <p id="reset-desc" class="modal-group-desc">僅清除目前選定年份的讀經進度與靈修筆記，其他年份的封存紀錄不受影響。</p>
+          <button id="btn-reset" class="btn-danger" type="button">清除本年度進度</button>
         </div>
       </div>
     </div>
