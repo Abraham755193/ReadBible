@@ -704,7 +704,8 @@
           renderSyncUI();
           return;
         }
-        await window.DriveSync.requestAccessToken({ prompt: 'consent' });
+        window.DriveSync.startRedirectAuth({ prompt: 'select_account' });
+        return;
       }
 
       const cloudState = await window.DriveSync.downloadCloudState();
@@ -890,6 +891,14 @@
 
   // Init
   applyTheme(state.theme);
+  const oauthResult = window.DriveSync ? window.DriveSync.consumeRedirectCallback() : { handled: false };
   renderSyncUI();
   renderAll();
+  if (oauthResult.handled) {
+    if (oauthResult.ok) {
+      performCloudSync({ interactive: true });
+    } else {
+      showToast(oauthResult.error || 'Google 授權失敗，請重試');
+    }
+  }
 })();

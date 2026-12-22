@@ -5,12 +5,47 @@
   const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
   const CLIENT_ID_STORAGE_KEY = 'readbible_google_client_id';
   const SYNC_META_KEY = 'readbible_sync_meta';
+  const OAUTH_STATE_KEY = 'readbible_oauth_state';
+  const TOKEN_KEY = 'readbible_access_token';
+  const TOKEN_EXP_KEY = 'readbible_token_expires_at';
 
   let accessToken = null;
   let tokenExpiresAt = 0;
-  let tokenClient = null;
   let cachedFileId = null;
-  let gisLoadPromise = null;
+
+  // Restore active session token (if not expired) so page refreshes stay connected
+  try {
+    const savedToken = sessionStorage.getItem(TOKEN_KEY);
+    const savedExp = Number(sessionStorage.getItem(TOKEN_EXP_KEY) || 0);
+    if (savedToken && Date.now() < savedExp) {
+      accessToken = savedToken;
+      tokenExpiresAt = savedExp;
+    }
+  } catch {
+    // ignore storage errors
+  }
+
+  function saveSessionToken(token, expiresInSec) {
+    accessToken = token;
+    tokenExpiresAt = Date.now() + (Number(expiresInSec || 3600) - 60) * 1000;
+    try {
+      sessionStorage.setItem(TOKEN_KEY, accessToken);
+      sessionStorage.setItem(TOKEN_EXP_KEY, String(tokenExpiresAt));
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  function clearSessionToken() {
+    accessToken = null;
+    tokenExpiresAt = 0;
+    try {
+      sessionStorage.removeItem(TOKEN_KEY);
+      sessionStorage.removeItem(TOKEN_EXP_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  }
 
   function getClientId() {
     const fromConfig = (window.APP_CONFIG && window.APP_CONFIG.googleClientId || '').trim();
@@ -30,10 +65,13 @@
       } else {
         localStorage.removeItem(CLIENT_ID_STORAGE_KEY);
       }
-      tokenClient = null;
     } catch (e) {
       console.warn('Failed to save client ID:', e);
     }
+  }
+
+  function getRedirectUri() {
+    return window.location.origin + window.location.pathname;
   }
 
   function getSyncMeta() {
@@ -53,67 +91,92 @@
     }
   }
 
-  function loadGisScript() {
-    if (window.google && window.google.accounts && window.google.accounts.oauth2) {
-      return Promise.resolve();
+  function generateState() {
+    const bytes = new Uint8Array(16);
+    if (window.crypto && window.crypto.getRandomValues) {
+      window.crypto.getRandomValues(bytes);
+      return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
     }
-    if (gisLoadPromise) return gisLoadPromise;
-
-    gisLoadPromise = new Promise((resolve, reject) => {
-      const script = document.createElement('script');
-      script.src = 'https://accounts.google.com/gsi/client';
-      script.async = true;
-      script.defer = true;
-      script.onload = () => resolve();
-      script.onerror = () => {
-        gisLoadPromise = null;
-        reject(new Error('無法載入 Google 登入元件，請確認網路連線或稍後再試。'));
-      };
-      document.head.appendChild(script);
-    });
-    return gisLoadPromise;
+    return Math.random().toString(36).slice(2) + Date.now().toString(36);
   }
 
-  function requestAccessToken({ prompt = 'consent' } = {}) {
+  function startRedirectAuth({ prompt = 'select_account' } = {}) {
     const clientId = getClientId();
     if (!clientId) {
-      return Promise.reject(new Error('尚未設定 Google OAuth Client ID'));
+      throw new Error('尚未設定 Google OAuth Client ID');
     }
 
-    if (!(window.google && window.google.accounts && window.google.accounts.oauth2)) {
-      loadGisScript().catch(() => {});
-      return Promise.reject(new Error('Google 登入元件載入中，請再點一次「雲端同步」'));
+    const stateStr = generateState();
+    try {
+      sessionStorage.setItem(OAUTH_STATE_KEY, stateStr);
+    } catch {
+      // ignore storage errors
     }
 
-    return new Promise((resolve, reject) => {
-      try {
-        tokenClient = window.google.accounts.oauth2.initTokenClient({
-          client_id: clientId,
-          scope: DRIVE_SCOPE,
-          callback: (resp) => {
-            if (resp.error) {
-              reject(new Error(resp.error_description || resp.error || 'Google 授權失敗'));
-              return;
-            }
-            accessToken = resp.access_token;
-            const expiresIn = Number(resp.expires_in || 3600);
-            tokenExpiresAt = Date.now() + (expiresIn - 60) * 1000;
-            resolve(accessToken);
-          },
-          error_callback: (err) => {
-            const msg = String(err?.message || err?.type || '');
-            if (err?.type === 'popup_failed_to_open' || msg.toLowerCase().includes('popup')) {
-              reject(new Error('無法開啟 Google 登入視窗，請允許瀏覽器彈出式視窗（若在 LINE / FB 內建瀏覽器，請改用 Safari 或 Chrome 開啟）'));
-            } else {
-              reject(new Error(msg || 'Google 登入視窗已關閉或被封鎖'));
-            }
-          },
-        });
-        tokenClient.requestAccessToken({ prompt });
-      } catch (e) {
-        reject(e);
-      }
+    const params = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: getRedirectUri(),
+      response_type: 'token',
+      scope: DRIVE_SCOPE,
+      include_granted_scopes: 'true',
+      prompt,
+      state: stateStr,
     });
+
+    window.location.assign(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
+  }
+
+  function consumeRedirectCallback() {
+    const hash = window.location.hash || '';
+    if (!hash || (!hash.includes('access_token=') && !hash.includes('error='))) {
+      return { handled: false };
+    }
+
+    const params = new URLSearchParams(hash.slice(1));
+    // Clean token/error from URL bar immediately
+    try {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    } catch {
+      // ignore history errors
+    }
+
+    let expectedState = null;
+    try {
+      expectedState = sessionStorage.getItem(OAUTH_STATE_KEY);
+      sessionStorage.removeItem(OAUTH_STATE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+
+    const error = params.get('error');
+    if (error) {
+      return {
+        handled: true,
+        ok: false,
+        error: params.get('error_description') || error,
+      };
+    }
+
+    const returnedState = params.get('state');
+    if (expectedState && returnedState && expectedState !== returnedState) {
+      return {
+        handled: true,
+        ok: false,
+        error: 'Google 授權驗證狀態不符，請重新點擊「雲端同步」',
+      };
+    }
+
+    const token = params.get('access_token');
+    if (!token) {
+      return {
+        handled: true,
+        ok: false,
+        error: '未取得 Google 授權憑證，請重試',
+      };
+    }
+
+    saveSessionToken(token, params.get('expires_in') || 3600);
+    return { handled: true, ok: true };
   }
 
   function isTokenValid() {
@@ -130,8 +193,7 @@
     headers.set('Authorization', `Bearer ${accessToken}`);
     const res = await fetch(url, { ...options, headers });
     if (res.status === 401) {
-      accessToken = null;
-      tokenExpiresAt = 0;
+      clearSessionToken();
       const err = new Error('AUTH_EXPIRED');
       err.code = 'AUTH_EXPIRED';
       throw err;
@@ -284,15 +346,17 @@
   }
 
   function disconnect() {
-    if (accessToken && window.google?.accounts?.oauth2?.revoke) {
+    if (accessToken) {
       try {
-        window.google.accounts.oauth2.revoke(accessToken);
+        fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(accessToken)}`, {
+          method: 'POST',
+          headers: { 'Content-type': 'application/x-www-form-urlencoded' },
+        }).catch(() => {});
       } catch {
         // ignore revoke errors
       }
     }
-    accessToken = null;
-    tokenExpiresAt = 0;
+    clearSessionToken();
     cachedFileId = null;
     saveSyncMeta({ enabled: false, lastSyncedAt: null });
   }
@@ -300,9 +364,11 @@
   window.DriveSync = {
     getClientId,
     setCustomClientId,
+    getRedirectUri,
     getSyncMeta,
     saveSyncMeta,
-    requestAccessToken,
+    startRedirectAuth,
+    consumeRedirectCallback,
     isTokenValid,
     downloadCloudState,
     uploadCloudState,

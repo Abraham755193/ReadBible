@@ -26,9 +26,10 @@
    - 若為測試階段，在 **測試使用者（Test users）** 加入您自己與親友的 Gmail 帳號即可立即使用（若要公開給不特定大眾使用，再送出免費的 OAuth 應用程式驗證）。
 4. 進入 **「憑證 / 用戶端（Clients）」→「建立用戶端」**：
    - 應用程式類型選擇 **「網頁應用程式（Web application）」**。
-   - 在 **「已授權的 JavaScript 來源（Authorized JavaScript origins）」** 加入您的網站網域，例如：
-     - `https://abraham755193.github.io`
-     - （若本機測試可加 `http://localhost:8080`）
+   - 在 **「已授權的重新導向 URI（Authorized redirect URIs）」** 加入您的網站完整網址（含結尾斜線 `/`），例如：
+     - `https://readbible-omega.vercel.app/`
+     - `https://abraham755193.github.io/ReadBible/`
+   - （可選）在 **「已授權的 JavaScript 來源（Authorized JavaScript origins）」** 也加入對應網域（不含結尾斜線）。
 5. 複製產生的 **用戶端 ID（`xxxx.apps.googleusercontent.com`）**，貼入專案中的 [`config.js`](config.js)：
    ```js
    window.APP_CONFIG = {
