@@ -771,10 +771,17 @@
     els.btnDriveSyncNow.classList.toggle('hidden', !(meta.enabled && tokenOk));
     els.btnDriveDisconnect.classList.toggle('hidden', !meta.enabled);
 
-    if (!hasClientId && !els.inputGoogleClientId.value) {
+    const hasConfigClientId = Boolean(window.APP_CONFIG && (window.APP_CONFIG.googleClientId || '').trim());
+    els.clientIdDetails.classList.toggle('hidden', hasConfigClientId);
+    if (!hasConfigClientId) {
+      if (!hasClientId && !els.inputGoogleClientId.value) {
+        els.clientIdDetails.open = false;
+      }
+      els.inputGoogleClientId.value = window.DriveSync.getClientId();
+    } else {
       els.clientIdDetails.open = false;
+      els.inputGoogleClientId.value = '';
     }
-    els.inputGoogleClientId.value = window.DriveSync.getClientId();
   }
 
   async function performCloudSync({ interactive = false } = {}) {
