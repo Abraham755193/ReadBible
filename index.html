@@ -42,6 +42,12 @@
             <path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>
           </svg>
         </button>
+        <button id="btn-cloud-sync" class="btn-ghost btn-sync" type="button" title="Google 雲端硬碟跨裝置同步">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>
+          </svg>
+          <span id="header-sync-text">雲端同步</span>
+        </button>
         <button id="btn-settings" class="btn-ghost" type="button">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
@@ -218,7 +224,7 @@
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <p>進度表來源：《靈命日糧》一年讀經表（365 天新舊約並行計畫）· 所有進度與筆記皆儲存於您的瀏覽器本機。</p>
+      <p>進度表來源：《靈命日糧》一年讀經表（365 天新舊約並行計畫）· 進度與筆記儲存於本機，並可選用您個人的 Google 雲端硬碟跨裝置同步。</p>
     </div>
   </footer>
 
@@ -230,6 +236,28 @@
         <button id="btn-close-modal" class="icon-btn" type="button" aria-label="關閉視窗">✕</button>
       </div>
       <div class="modal-body">
+        <div class="modal-group sync-group">
+          <div class="sync-group-header">
+            <h3 class="modal-group-title">Google 雲端硬碟同步（存在您自己的雲端）</h3>
+            <span id="modal-sync-badge" class="sync-badge">未連結</span>
+          </div>
+          <p class="modal-group-desc">資料將加密儲存於您個人 Google Drive 的專屬應用程式資料夾（不佔桌面空間、開發者無法存取），手機與電腦登入同一帳號即可自動同步。</p>
+          <p id="modal-sync-time" class="sync-time hidden"></p>
+          <div class="sync-actions">
+            <button id="btn-drive-connect" class="btn-primary btn-sm" type="button">連結 Google 雲端硬碟</button>
+            <button id="btn-drive-sync-now" class="btn-secondary hidden" type="button">立即同步</button>
+            <button id="btn-drive-disconnect" class="btn-text hidden" type="button">中斷連結</button>
+          </div>
+          <details id="client-id-details" class="client-id-details">
+            <summary>設定 Google OAuth Client ID（管理員／自訂）</summary>
+            <p class="modal-group-desc">若尚未於 <code>config.js</code> 填入 Client ID，可在此暫存於本機瀏覽器測試。申請步驟請見專案 <code>README.md</code>。</p>
+            <div class="catchup-row">
+              <input id="input-google-client-id" type="text" class="text-input" placeholder="貼上 xxxx.apps.googleusercontent.com" aria-label="Google OAuth Client ID">
+              <button id="btn-save-client-id" class="btn-secondary" type="button">儲存</button>
+            </div>
+          </details>
+        </div>
+
         <div class="modal-group">
           <h3 class="modal-group-title">快速補登進度</h3>
           <p class="modal-group-desc">若您今年已經讀了一段時間，可一鍵將某個日期（含）之前的進度全部標記為已完成。</p>
@@ -263,7 +291,9 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
+  <script src="config.js"></script>
   <script src="data/schedule.js"></script>
+  <script src="sync.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

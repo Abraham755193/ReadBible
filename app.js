@@ -66,6 +66,17 @@
     booksGridOt: document.getElementById('books-grid-ot'),
     booksGridNt: document.getElementById('books-grid-nt'),
 
+    btnCloudSync: document.getElementById('btn-cloud-sync'),
+    headerSyncText: document.getElementById('header-sync-text'),
+    modalSyncBadge: document.getElementById('modal-sync-badge'),
+    modalSyncTime: document.getElementById('modal-sync-time'),
+    btnDriveConnect: document.getElementById('btn-drive-connect'),
+    btnDriveSyncNow: document.getElementById('btn-drive-sync-now'),
+    btnDriveDisconnect: document.getElementById('btn-drive-disconnect'),
+    clientIdDetails: document.getElementById('client-id-details'),
+    inputGoogleClientId: document.getElementById('input-google-client-id'),
+    btnSaveClientId: document.getElementById('btn-save-client-id'),
+
     settingsModal: document.getElementById('settings-modal'),
     btnCloseModal: document.getElementById('btn-close-modal'),
     catchupDateInput: document.getElementById('catchup-date-input'),
@@ -84,20 +95,25 @@
         return {
           progress: parsed.progress || {},
           notes: parsed.notes || {},
+          progressMeta: parsed.progressMeta || {},
+          notesMeta: parsed.notesMeta || {},
           theme: parsed.theme || 'light',
         };
       }
     } catch (e) {
       console.warn('Failed to load state:', e);
     }
-    return { progress: {}, notes: {}, theme: 'light' };
+    return { progress: {}, notes: {}, progressMeta: {}, notesMeta: {}, theme: 'light' };
   }
 
-  function saveState() {
+  function saveState({ sync = false } = {}) {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch (e) {
       console.warn('Failed to save state:', e);
+    }
+    if (sync) {
+      scheduleCloudUpload();
     }
   }
 
@@ -127,7 +143,8 @@
     } else {
       state.progress[dayId] = updated;
     }
-    saveState();
+    state.progressMeta[dayId] = Date.now();
+    saveState({ sync: true });
   }
 
   function setDayComplete(dayId, value) {
@@ -136,7 +153,8 @@
     } else {
       delete state.progress[dayId];
     }
-    saveState();
+    state.progressMeta[dayId] = Date.now();
+    saveState({ sync: true });
   }
 
   function buildBibleUrl(osis, chap) {
@@ -568,7 +586,8 @@
     } else {
       delete state.notes[focusedDayId];
     }
-    saveState();
+    state.notesMeta[focusedDayId] = Date.now();
+    saveState({ sync: true });
     clearTimeout(noteSaveTimer);
     noteSaveTimer = setTimeout(() => {
       renderScheduleList();
@@ -599,9 +618,183 @@
     showToast(!allDone ? `已將 ${activeMonth} 月全部標記為完成` : `已取消 ${activeMonth} 月完成標記`);
   });
 
+  // Google Drive Sync UI & Orchestration
+  let cloudSyncTimer = null;
+  let isSyncing = false;
+
+  function formatSyncTime(isoStr) {
+    if (!isoStr) return '';
+    try {
+      return new Date(isoStr).toLocaleString('zh-TW', {
+        month: 'numeric',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+    } catch {
+      return isoStr;
+    }
+  }
+
+  function renderSyncUI(statusOverride = null) {
+    if (!window.DriveSync) return;
+    const meta = window.DriveSync.getSyncMeta();
+    const hasClientId = Boolean(window.DriveSync.getClientId());
+    const tokenOk = window.DriveSync.isTokenValid();
+
+    els.btnCloudSync.classList.remove('is-synced', 'is-syncing');
+    els.modalSyncBadge.classList.remove('is-connected', 'is-warn');
+
+    if (statusOverride === 'syncing' || isSyncing) {
+      els.headerSyncText.textContent = '同步中...';
+      els.btnCloudSync.classList.add('is-syncing');
+      els.modalSyncBadge.textContent = '同步中...';
+    } else if (meta.enabled && tokenOk) {
+      els.headerSyncText.textContent = '已同步';
+      els.btnCloudSync.classList.add('is-synced');
+      els.modalSyncBadge.textContent = '已連結';
+      els.modalSyncBadge.classList.add('is-connected');
+    } else if (meta.enabled && !tokenOk) {
+      els.headerSyncText.textContent = '重新授權同步';
+      els.modalSyncBadge.textContent = '需重新授權';
+      els.modalSyncBadge.classList.add('is-warn');
+    } else {
+      els.headerSyncText.textContent = '雲端同步';
+      els.modalSyncBadge.textContent = '未連結';
+    }
+
+    if (meta.lastSyncedAt) {
+      els.modalSyncTime.textContent = `上次同步：${formatSyncTime(meta.lastSyncedAt)}`;
+      els.modalSyncTime.classList.remove('hidden');
+    } else {
+      els.modalSyncTime.classList.add('hidden');
+    }
+
+    els.btnDriveConnect.classList.toggle('hidden', meta.enabled && tokenOk);
+    els.btnDriveConnect.textContent = meta.enabled ? '重新授權 Google 雲端硬碟' : '連結 Google 雲端硬碟';
+    els.btnDriveSyncNow.classList.toggle('hidden', !(meta.enabled && tokenOk));
+    els.btnDriveDisconnect.classList.toggle('hidden', !meta.enabled);
+
+    if (!hasClientId && !els.inputGoogleClientId.value) {
+      els.clientIdDetails.open = false;
+    }
+    els.inputGoogleClientId.value = window.DriveSync.getClientId();
+  }
+
+  async function performCloudSync({ interactive = false } = {}) {
+    if (!window.DriveSync || isSyncing) return;
+
+    const clientId = window.DriveSync.getClientId();
+    if (!clientId) {
+      if (interactive) {
+        els.settingsModal.showModal();
+        els.clientIdDetails.open = true;
+        showToast('請先設定 Google OAuth Client ID');
+      }
+      return;
+    }
+
+    isSyncing = true;
+    renderSyncUI('syncing');
+
+    try {
+      if (!window.DriveSync.isTokenValid()) {
+        if (!interactive) {
+          isSyncing = false;
+          renderSyncUI();
+          return;
+        }
+        await window.DriveSync.requestAccessToken({ prompt: 'consent' });
+      }
+
+      const cloudState = await window.DriveSync.downloadCloudState();
+      const merged = window.DriveSync.mergeStates(state, cloudState);
+
+      state.progress = merged.progress;
+      state.notes = merged.notes;
+      state.progressMeta = merged.progressMeta;
+      state.notesMeta = merged.notesMeta;
+      saveState({ sync: false });
+      renderAll();
+
+      await window.DriveSync.uploadCloudState({
+        app: 'ReadBible-ODB',
+        updatedAt: new Date().toISOString(),
+        progress: state.progress,
+        notes: state.notes,
+        progressMeta: state.progressMeta,
+        notesMeta: state.notesMeta,
+      });
+
+      window.DriveSync.saveSyncMeta({
+        enabled: true,
+        lastSyncedAt: new Date().toISOString(),
+      });
+
+      if (interactive) {
+        showToast('已與您的 Google 雲端硬碟完成同步');
+      }
+    } catch (err) {
+      console.warn('Cloud sync error:', err);
+      if (err && err.code === 'AUTH_EXPIRED') {
+        if (interactive) showToast('Google 授權已過期，請重新連結');
+      } else if (interactive) {
+        showToast(err?.message || '雲端同步失敗，請稍後再試');
+      }
+    } finally {
+      isSyncing = false;
+      renderSyncUI();
+    }
+  }
+
+  function scheduleCloudUpload() {
+    if (!window.DriveSync) return;
+    const meta = window.DriveSync.getSyncMeta();
+    if (!meta.enabled || !window.DriveSync.isTokenValid()) return;
+
+    clearTimeout(cloudSyncTimer);
+    cloudSyncTimer = setTimeout(() => {
+      performCloudSync({ interactive: false });
+    }, 1500);
+  }
+
+  els.btnCloudSync.addEventListener('click', () => {
+    const meta = window.DriveSync ? window.DriveSync.getSyncMeta() : { enabled: false };
+    if (window.DriveSync && window.DriveSync.getClientId() && (!meta.enabled || !window.DriveSync.isTokenValid())) {
+      performCloudSync({ interactive: true });
+    } else {
+      els.catchupDateInput.value = todayInfo.isoDate;
+      renderSyncUI();
+      els.settingsModal.showModal();
+    }
+  });
+
+  els.btnDriveConnect.addEventListener('click', () => {
+    performCloudSync({ interactive: true });
+  });
+
+  els.btnDriveSyncNow.addEventListener('click', () => {
+    performCloudSync({ interactive: true });
+  });
+
+  els.btnDriveDisconnect.addEventListener('click', () => {
+    if (!window.DriveSync) return;
+    window.DriveSync.disconnect();
+    renderSyncUI();
+    showToast('已中斷與 Google 雲端硬碟的連結（本機資料已保留）');
+  });
+
+  els.btnSaveClientId.addEventListener('click', () => {
+    if (!window.DriveSync) return;
+    window.DriveSync.setCustomClientId(els.inputGoogleClientId.value);
+    renderSyncUI();
+    showToast('已儲存 Google OAuth Client ID');
+  });
+
   // Modal Controls
   els.btnSettings.addEventListener('click', () => {
     els.catchupDateInput.value = todayInfo.isoDate;
+    renderSyncUI();
     els.settingsModal.showModal();
   });
 
@@ -618,10 +811,13 @@
     const targetIdx = SCHEDULE.findIndex(d => d.id === targetId);
     if (targetIdx === -1) return;
 
+    const now = Date.now();
     for (let i = 0; i <= targetIdx; i++) {
-      state.progress[SCHEDULE[i].id] = { ot: true, nt: true };
+      const id = SCHEDULE[i].id;
+      state.progress[id] = { ot: true, nt: true };
+      state.progressMeta[id] = now;
     }
-    saveState();
+    saveState({ sync: true });
     renderAll();
     els.settingsModal.close();
     showToast(`已將 ${mm}月${dd}日 前的進度標記為完成`);
@@ -633,6 +829,8 @@
       exportedAt: new Date().toISOString(),
       progress: state.progress,
       notes: state.notes,
+      progressMeta: state.progressMeta,
+      notesMeta: state.notesMeta,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -652,9 +850,12 @@
       try {
         const parsed = JSON.parse(reader.result);
         if (parsed && typeof parsed.progress === 'object') {
+          const now = Date.now();
           state.progress = parsed.progress || {};
           state.notes = parsed.notes || {};
-          saveState();
+          state.progressMeta = parsed.progressMeta || Object.fromEntries(Object.keys(state.progress).map(k => [k, now]));
+          state.notesMeta = parsed.notesMeta || Object.fromEntries(Object.keys(state.notes).map(k => [k, now]));
+          saveState({ sync: true });
           renderAll();
           els.settingsModal.close();
           showToast('已成功還原讀經進度與筆記');
@@ -671,9 +872,16 @@
 
   els.btnReset.addEventListener('click', () => {
     if (window.confirm('確定要清除所有已勾選的讀經進度與靈修筆記嗎？此動作無法復原。')) {
+      const now = Date.now();
+      for (const id of Object.keys(state.progress)) {
+        state.progressMeta[id] = now;
+      }
+      for (const id of Object.keys(state.notes)) {
+        state.notesMeta[id] = now;
+      }
       state.progress = {};
       state.notes = {};
-      saveState();
+      saveState({ sync: true });
       renderAll();
       els.settingsModal.close();
       showToast('已清除全部進度紀錄');
@@ -682,5 +890,6 @@
 
   // Init
   applyTheme(state.theme);
+  renderSyncUI();
   renderAll();
 })();

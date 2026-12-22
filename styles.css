@@ -1150,14 +1150,14 @@ body {
   color: var(--text-muted);
 }
 
-.catchup-row, .backup-actions {
+.catchup-row, .backup-actions, .sync-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
 }
 
-.date-input {
+.date-input, .text-input {
   height: 36px;
   padding: 0 10px;
   border-radius: var(--radius-sm);
@@ -1165,6 +1165,89 @@ body {
   background-color: var(--bg);
   color: var(--text);
   font-family: var(--font-sans);
+  font-size: 0.85rem;
+}
+
+.text-input {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.btn-sm {
+  padding: 8px 14px;
+  font-size: 0.85rem;
+}
+
+.btn-sync.is-synced {
+  border-color: var(--done);
+  color: var(--done);
+  background-color: var(--done-soft);
+}
+
+.btn-sync.is-syncing {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.sync-group {
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.sync-group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.sync-badge {
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background-color: var(--bg-subtle);
+  color: var(--text-muted);
+}
+
+.sync-badge.is-connected {
+  background-color: var(--done-soft);
+  color: var(--done);
+}
+
+.sync-badge.is-warn {
+  background-color: var(--partial-soft);
+  color: var(--partial);
+}
+
+.sync-time {
+  margin: 0 0 10px;
+  font-size: 0.78rem;
+  color: var(--text-faint);
+}
+
+.client-id-details {
+  margin-top: 12px;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.client-id-details summary {
+  cursor: pointer;
+  user-select: none;
+  font-weight: 500;
+}
+
+.client-id-details[open] summary {
+  margin-bottom: 8px;
+}
+
+.client-id-details code {
+  font-size: 0.78rem;
+  background-color: var(--bg-subtle);
+  padding: 1px 5px;
+  border-radius: 4px;
 }
 
 .btn-secondary {
