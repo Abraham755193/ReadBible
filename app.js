@@ -634,16 +634,32 @@
 
   els.btnPrevDay.addEventListener('click', () => {
     const idx = SCHEDULE.findIndex(d => d.id === focusedDayId);
-    const prevIdx = idx > 0 ? idx - 1 : SCHEDULE.length - 1;
-    focusedDayId = SCHEDULE[prevIdx].id;
-    renderFocusedDay();
+    if (idx > 0) {
+      focusedDayId = SCHEDULE[idx - 1].id;
+      renderFocusedDay();
+    } else {
+      activeYear = String(Number(activeYear) - 1);
+      ensureYearData(activeYear);
+      focusedDayId = SCHEDULE[SCHEDULE.length - 1].id;
+      activeMonth = 12;
+      renderAll();
+      showToast(`已切換至 ${activeYear} 年 12月31日`);
+    }
   });
 
   els.btnNextDay.addEventListener('click', () => {
     const idx = SCHEDULE.findIndex(d => d.id === focusedDayId);
-    const nextIdx = idx < SCHEDULE.length - 1 ? idx + 1 : 0;
-    focusedDayId = SCHEDULE[nextIdx].id;
-    renderFocusedDay();
+    if (idx < SCHEDULE.length - 1) {
+      focusedDayId = SCHEDULE[idx + 1].id;
+      renderFocusedDay();
+    } else {
+      activeYear = String(Number(activeYear) + 1);
+      ensureYearData(activeYear);
+      focusedDayId = SCHEDULE[0].id;
+      activeMonth = 1;
+      renderAll();
+      showToast(`已切換至 ${activeYear} 年 1月1日`);
+    }
   });
 
   els.btnJumpToday.addEventListener('click', () => {
