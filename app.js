@@ -1010,6 +1010,17 @@
     }
   });
 
+  // Auto-sync when returning to the tab after >60s
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || !window.DriveSync) return;
+    const meta = window.DriveSync.getSyncMeta();
+    if (!meta.enabled || !window.DriveSync.isTokenValid()) return;
+    const lastTs = meta.lastSyncedAt ? new Date(meta.lastSyncedAt).getTime() : 0;
+    if (Date.now() - lastTs > 60 * 1000) {
+      performCloudSync({ interactive: false });
+    }
+  });
+
   // Init
   applyTheme(state.theme);
   const oauthResult = window.DriveSync ? window.DriveSync.consumeRedirectCallback() : { handled: false };
@@ -1018,8 +1029,17 @@
   if (oauthResult.handled) {
     if (oauthResult.ok) {
       performCloudSync({ interactive: true });
-    } else {
+    } else if (oauthResult.error && !['interaction_required', 'login_required', 'consent_required'].includes(oauthResult.error)) {
       showToast(oauthResult.error || 'Google 授權失敗，請重試');
+    }
+  } else if (window.DriveSync) {
+    const meta = window.DriveSync.getSyncMeta();
+    if (meta.enabled && window.DriveSync.getClientId()) {
+      if (window.DriveSync.isTokenValid()) {
+        performCloudSync({ interactive: false });
+      } else if (window.DriveSync.canAttemptAutoAuth && window.DriveSync.canAttemptAutoAuth()) {
+        window.DriveSync.startRedirectAuth({ prompt: 'none' });
+      }
     }
   }
 })();

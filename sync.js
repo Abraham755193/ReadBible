@@ -8,18 +8,22 @@
   const OAUTH_STATE_KEY = 'readbible_oauth_state';
   const TOKEN_KEY = 'readbible_access_token';
   const TOKEN_EXP_KEY = 'readbible_token_expires_at';
+  const AUTO_AUTH_ATTEMPT_KEY = 'readbible_auto_auth_attempted';
 
   let accessToken = null;
   let tokenExpiresAt = 0;
   let cachedFileId = null;
 
-  // Restore active session token (if not expired) so page refreshes stay connected
+  // Restore active token (if not expired) across refreshes and reopened tabs
   try {
-    const savedToken = sessionStorage.getItem(TOKEN_KEY);
-    const savedExp = Number(sessionStorage.getItem(TOKEN_EXP_KEY) || 0);
+    const savedToken = localStorage.getItem(TOKEN_KEY) || sessionStorage.getItem(TOKEN_KEY);
+    const savedExp = Number(localStorage.getItem(TOKEN_EXP_KEY) || sessionStorage.getItem(TOKEN_EXP_KEY) || 0);
     if (savedToken && Date.now() < savedExp) {
       accessToken = savedToken;
       tokenExpiresAt = savedExp;
+    } else {
+      localStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(TOKEN_EXP_KEY);
     }
   } catch {
     // ignore storage errors
@@ -29,8 +33,11 @@
     accessToken = token;
     tokenExpiresAt = Date.now() + (Number(expiresInSec || 3600) - 60) * 1000;
     try {
-      sessionStorage.setItem(TOKEN_KEY, accessToken);
-      sessionStorage.setItem(TOKEN_EXP_KEY, String(tokenExpiresAt));
+      localStorage.setItem(TOKEN_KEY, accessToken);
+      localStorage.setItem(TOKEN_EXP_KEY, String(tokenExpiresAt));
+      sessionStorage.removeItem(TOKEN_KEY);
+      sessionStorage.removeItem(TOKEN_EXP_KEY);
+      sessionStorage.removeItem(AUTO_AUTH_ATTEMPT_KEY);
     } catch {
       // ignore storage errors
     }
@@ -40,8 +47,26 @@
     accessToken = null;
     tokenExpiresAt = 0;
     try {
+      localStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(TOKEN_EXP_KEY);
       sessionStorage.removeItem(TOKEN_KEY);
       sessionStorage.removeItem(TOKEN_EXP_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  function canAttemptAutoAuth() {
+    try {
+      return !sessionStorage.getItem(AUTO_AUTH_ATTEMPT_KEY);
+    } catch {
+      return false;
+    }
+  }
+
+  function markAutoAuthAttempted() {
+    try {
+      sessionStorage.setItem(AUTO_AUTH_ATTEMPT_KEY, '1');
     } catch {
       // ignore storage errors
     }
@@ -104,6 +129,10 @@
     const clientId = getClientId();
     if (!clientId) {
       throw new Error('尚未設定 Google OAuth Client ID');
+    }
+
+    if (prompt === 'none') {
+      markAutoAuthAttempted();
     }
 
     const stateStr = generateState();
@@ -432,6 +461,7 @@
     saveSyncMeta,
     startRedirectAuth,
     consumeRedirectCallback,
+    canAttemptAutoAuth,
     isTokenValid,
     downloadCloudState,
     uploadCloudState,
