@@ -157,7 +157,7 @@
 
   function consumeRedirectCallback() {
     const hash = window.location.hash || '';
-    if (!hash || (!hash.includes('access_token=') && !hash.includes('error='))) {
+    if (!hash || (!hash.includes('access_token=') && !hash.includes('hub_token=') && !hash.includes('error='))) {
       return { handled: false };
     }
 
@@ -167,6 +167,22 @@
       window.history.replaceState(null, '', window.location.pathname + window.location.search);
     } catch {
       // ignore history errors
+    }
+
+    const hubToken = params.get('hub_token');
+    if (hubToken) {
+      const hubExpMs = Number(params.get('hub_exp') || 0);
+      const remainingSec = Math.floor((hubExpMs - Date.now()) / 1000);
+      if (remainingSec > 30) {
+        saveSessionToken(hubToken, remainingSec + 60);
+        saveSyncMeta({ ...getSyncMeta(), enabled: true });
+        return { handled: true, ok: true };
+      }
+      return {
+        handled: true,
+        ok: false,
+        error: '連結憑證已過期',
+      };
     }
 
     let expectedState = null;
