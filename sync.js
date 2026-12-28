@@ -9,6 +9,7 @@
   const TOKEN_KEY = 'readbible_access_token';
   const TOKEN_EXP_KEY = 'readbible_token_expires_at';
   const AUTO_AUTH_ATTEMPT_KEY = 'readbible_auto_auth_attempted';
+  const LOGIN_HINT_KEY = 'readbible_login_hint';
 
   let accessToken = null;
   let tokenExpiresAt = 0;
@@ -21,12 +22,52 @@
     if (savedToken && Date.now() < savedExp) {
       accessToken = savedToken;
       tokenExpiresAt = savedExp;
+      if (!localStorage.getItem(LOGIN_HINT_KEY)) {
+        rememberAccountEmail(savedToken);
+      }
     } else {
       localStorage.removeItem(TOKEN_KEY);
       localStorage.removeItem(TOKEN_EXP_KEY);
     }
   } catch {
     // ignore storage errors
+  }
+
+  // Remember which Google account was used so silent prompt=none renewals can pass
+  // login_hint. Without it, Chrome users signed into multiple Google accounts get
+  // interaction_required and the silent renewal fails.
+  function getLoginHint() {
+    try {
+      return localStorage.getItem(LOGIN_HINT_KEY) || '';
+    } catch {
+      return '';
+    }
+  }
+
+  function saveLoginHint(email) {
+    const cleaned = String(email || '').trim();
+    if (!cleaned || !cleaned.includes('@')) return;
+    try {
+      localStorage.setItem(LOGIN_HINT_KEY, cleaned);
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  // drive.appdata scope is sufficient for Drive about.get (user.emailAddress)
+  function rememberAccountEmail(token) {
+    try {
+      fetch('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)', {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+        .then(res => (res.ok ? res.json() : null))
+        .then(data => {
+          if (data && data.user) saveLoginHint(data.user.emailAddress);
+        })
+        .catch(() => {});
+    } catch {
+      // ignore
+    }
   }
 
   function saveSessionToken(token, expiresInSec) {
@@ -41,6 +82,7 @@
     } catch {
       // ignore storage errors
     }
+    rememberAccountEmail(token);
   }
 
   function clearSessionToken() {
@@ -151,6 +193,10 @@
       prompt,
       state: stateStr,
     });
+    const loginHint = getLoginHint();
+    if (prompt === 'none' && loginHint) {
+      params.set('login_hint', loginHint);
+    }
 
     window.location.assign(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
   }
@@ -171,6 +217,7 @@
 
     const hubToken = params.get('hub_token');
     if (hubToken) {
+      saveLoginHint(params.get('hub_email'));
       const hubExpMs = Number(params.get('hub_exp') || 0);
       const remainingSec = Math.floor((hubExpMs - Date.now()) / 1000);
       if (remainingSec > 30) {
@@ -466,6 +513,11 @@
     }
     clearSessionToken();
     cachedFileId = null;
+    try {
+      localStorage.removeItem(LOGIN_HINT_KEY);
+    } catch {
+      // ignore storage errors
+    }
     saveSyncMeta({ enabled: false, lastSyncedAt: null });
   }
 
